@@ -3,6 +3,67 @@ import matplotlib.pyplot as plt
 from scipy.signal import find_peaks
 from matplotlib.colors import LinearSegmentedColormap
 
+def estimate_composition(wavelengths,observed_flux,T,sun_decomp,sun_metal_content,atomic_mass,optical_depth_coefs,absorption_lines):
+    possible_metallicities = np.linspace(-2, 0.5, 50)
+
+    best_metallicity = None
+    best_composition = None
+    lowest_error = np.inf
+
+    observed_normalized = observed_flux / np.max(observed_flux)
+
+    for metallicity in possible_metallicities:
+        composition = star_decomposition( metallicity,sun_decomp,sun_metal_content)
+        model_wavelengths, model_flux = stellar_spectrum(T,composition,atomic_mass,optical_depth_coefs,absorption_lines)
+        model_flux = np.interp(wavelengths,model_wavelengths,model_flux)
+
+        model_normalized = model_flux / np.max(model_flux)
+
+        error = np.mean((observed_normalized - model_normalized)**2)
+
+        if error < lowest_error:
+            lowest_error = error
+            best_metallicity = metallicity
+            best_composition = composition
+
+    return best_composition, best_metallicity, lowest_error
+
+def estimate_redshift(detected_wavelengths,reference_lines,z_min=0,z_max=1, z_steps=10000,tolerance=0.5e-9):
+    if len(detected_wavelengths) == 0:
+        return None
+    best_z = None
+    best_matches = 0
+    best_error = np.inf
+
+    possible_redshifts = np.linspace(z_min, z_max, z_steps)
+    for z in possible_redshifts:
+        predicted_wavelengths = reference_lines * (1 + z)
+        used_lines = set()
+        matches = 0
+        total_error = 0
+
+        for predicted in predicted_wavelengths:
+            differences = np.abs(detected_wavelengths - predicted)
+            for index in np.argsort(differences):
+
+                if differences[index] > tolerance:
+                    break
+
+                if index not in used_lines:
+                    used_lines.add(index)
+                    matches += 1
+                    total_error += differences[index]
+                    break
+
+        if (matches > best_matches or (matches == best_matches and matches > 0 and total_error < best_error)):
+            best_matches = matches
+            best_error = total_error
+            best_z = z
+
+    return best_z
+
+
+
 '''
 This function adds wavelength dependent gaussian noise to the original signal.
 The relative error depends on the original intensity at a given wavelength.
@@ -13,9 +74,7 @@ function.
 def add_noise(I, noise_factor=0.03):
     #standard deviation at each wavelength
     sigma=noise_factor*np.sqrt(I/np.max(I))
-
     noise=np.random.normal(loc=0,scale=sigma,size=len(I))
-
     I_noisy=I/np.max(I)+noise
 
     return I_noisy*I
@@ -39,7 +98,6 @@ reference absorption lines of the given elements.
 
 def identify_elements(detected_wavelengths,absorption_lines,tolerance=0.05e-9):
     identified = {}
-
     for element, reference_lines in absorption_lines.items():
         for reference in reference_lines:
             for detected in detected_wavelengths:
@@ -91,7 +149,10 @@ def sim_random_star(sun_decomp,sun_radius, sun_metal_content, atomic_mass, optic
          T=np.random.uniform(10000,30000)
 
     '''
+    Generating the radius of a star. Since the probability of different radius
+=======
     Generating theradius of a star. Since the probability of different radius
+
     values isn't uniform in the universe we break the possible radius range into 
     smaller ones which are assumed to have the same probability. The radius ranges
     from which we pick a value is choosen according to their approximate occurance
@@ -288,3 +349,52 @@ print("Elements identified:")
 for element,wavelengths in identified_elements.items():
     print(element, wavelengths)
 
+
+# tesing the function
+true_metallicity = -0.75
+true_T = 5800
+
+# generate a star with known composition
+true_composition = star_decomposition(true_metallicity,sun_decomp,sun_metal_content)
+
+# generate its spectrum
+test_wavelengths, test_flux = stellar_spectrum(true_T,true_composition,atomic_mass,optical_depth_coefs,absorption_lines)
+
+#estimate the composition from the spectrum
+estimated_composition, estimated_metallicity, error = estimate_composition(test_wavelengths,test_flux, true_T,sun_decomp,sun_metal_content,atomic_mass,optical_depth_coefs,absorption_lines)
+
+print("\n Testing the composition estimation function:")
+print("True metallicity:", true_metallicity)
+print("Estimated metallicity:", estimated_metallicity)
+print("error:", error)
+
+print("\nTrue composition:")
+print(true_composition)
+
+print("\nEstimated composition:")
+print(estimated_composition)
+
+# estimate_redshift() function test
+
+#collect all reference absorption lines
+reference_lines = []
+
+for element in absorption_lines:
+    for wavelength in absorption_lines[element]:
+        reference_lines.append(wavelength)
+
+reference_lines = np.array(reference_lines)
+
+#set a known redshift
+true_z = 0.1
+
+#simulate observed absorption lines
+detected_wavelengths = reference_lines * (1 + true_z)
+
+# Estimate redshift
+estimated_z = estimate_redshift(detected_wavelengths,reference_lines, z_min=0, z_max=0.5,z_steps=10000,tolerance=0.5e-9)
+
+print("\nRedshift test:")
+print("true redshift:", true_z)
+print("estimated redshift:", estimated_z)
+print("difference:", abs(true_z - estimated_z))
